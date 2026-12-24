@@ -4,15 +4,13 @@ FROM maven:3.9.8-eclipse-temurin-22 AS build
 # Set the working directory in the container
 WORKDIR /app
 
-# Copy the pom.xml file and download dependencies
 COPY pom.xml .
-RUN mvn -B dependency:go-offline
-
-# Copy the rest of your application
 COPY src ./src
 
+# Resolves only what the build needs; dependency:go-offline took twice as long.
+# The cache mount keeps ~/.m2 between local builds.
 # protoc comes from protobuf-maven-plugin, no apt package needed
-RUN mvn -B package -DskipTests
+RUN --mount=type=cache,target=/root/.m2 mvn -B package -DskipTests
 
 # Stage 2: Use a smaller image for the final stage
 FROM eclipse-temurin:22-jre-alpine

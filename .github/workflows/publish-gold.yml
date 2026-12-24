@@ -56,6 +56,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
+      # No layer cache: the only layer worth caching (apk add curl) takes ~1s.
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
@@ -64,8 +65,6 @@ jobs:
           push: true
           platforms: linux/arm64
           tags: ghcr.io/${{ github.repository }}/gold:prod
-          cache-from: type=gha,scope=gold
-          cache-to: type=gha,mode=max,scope=gold
 
       - name: Deploy to Coolify
         env:

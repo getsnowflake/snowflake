@@ -38,6 +38,8 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
+      # No layer cache: exporting it took ~60s and held back the deploy, while a
+      # full rebuild is faster than a cached one.
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
@@ -46,8 +48,6 @@ jobs:
           push: true
           platforms: linux/arm64
           tags: ghcr.io/${{ github.repository }}/oxygen:prod
-          cache-from: type=gha,scope=oxygen
-          cache-to: type=gha,mode=max,scope=oxygen
 
       - name: Deploy to Coolify
         env:
