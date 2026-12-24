@@ -1,0 +1,155 @@
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# Only the latest push of a PR matters; nothing here publishes.
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # Services share no code, so each one is tested only when its own directory
+  # changes. Editing this file tests everything.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      helium: ${{ steps.diff.outputs.helium }}
+      gold: ${{ steps.diff.outputs.gold }}
+      carbon: ${{ steps.diff.outputs.carbon }}
+      oxygen: ${{ steps.diff.outputs.oxygen }}
+      docs: ${{ steps.diff.outputs.docs }}
+    steps:
+      - name: List changed areas
+        id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          gh api --paginate "$FILES_URL" \
+            --jq '.[] | .filename, (.previous_filename // empty)' > files
+          for area in helium gold carbon oxygen docs; do
+            if grep -v '\.md$' files | grep -qE "^($area/|\.github/workflows/ci\.yml$)"; then
+              echo "$area=true"
+            fi
+          done | tee -a "$GITHUB_OUTPUT"
+
+  helium:
+    needs: changes
+    if: needs.changes.outputs.helium == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ./helium
+    steps:
+      - uses: actions/checkout@v6
+
+      # Hashing this file too keeps the key apart from the publish cache, which
+      # has no test or cgo objects and would never be refreshed from here.
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.2"
+          cache-dependency-path: |
+            helium/go.sum
+            .github/workflows/ci.yml
+
+      - uses: arduino/setup-protoc@v3
+        with:
+          version: "27.1"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Same plugin versions as publish-helium.yml.
+      - name: Generate protobuf code
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.34.1
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.2.0
+          make generate
+
+      - name: Test
+        run: go test ./...
+
+  gold:
+    needs: changes
+    if: needs.changes.outputs.gold == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ./gold
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.2"
+          cache-dependency-path: |
+            gold/go.sum
+            .github/workflows/ci.yml
+
+      - name: Test
+        run: go test ./...
+
+  carbon:
+    needs: changes
+    if: needs.changes.outputs.carbon == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ./carbon
+    steps:
+      - uses: actions/checkout@v6
+
+      # Same JDK as carbon/Dockerfile.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "22"
+          cache: maven
+          cache-dependency-path: carbon/pom.xml
+
+      - name: Test
+        run: mvn -B -ntp test
+
+  oxygen:
+    needs: changes
+    if: needs.changes.outputs.oxygen == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    # Same SDK as oxygen/Dockerfile; the runner would pick its newest one.
+    container: mcr.microsoft.com/dotnet/sdk:8.0
+    defaults:
+      run:
+        working-directory: ./oxygen
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Test
+        run: dotnet test
+
+  # `make docs-check` minus lint, which needs every service's generated spec.
+  docs:
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: ./docs
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.0"
+
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
